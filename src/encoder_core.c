@@ -220,27 +220,32 @@ void encoder_calculate_motion(void) {
         } else {
             // Calculate required direction
             state->direction = (remaining > 0) ? 1 : -1;
-            
-            // Simple trapezoidal profile (simplified for initial implementation)
             int64_t abs_remaining = (remaining > 0) ? remaining : -remaining;
             int64_t max_speed = config->speed_limit;
+            int64_t abs_current_speed = (state->current_speed > 0) ? state->current_speed : -state->current_speed;
             
-            // Deceleration distance needed to stop
-            int64_t decel_dist = (state->current_speed * state->current_speed) / (2 * config->deceleration);
+            // Calculate deceleration distance needed to stop from current speed
+            int64_t decel_distance = 0;
+            if (abs_current_speed > 0) {
+                // Simple deceleration distance = speed / deceleration_rate 
+                decel_distance = (abs_current_speed * abs_current_speed) / (2 * config->deceleration);
+                if (decel_distance < abs_current_speed / 10) {
+                    decel_distance = abs_current_speed / 10; // Minimum deceleration distance
+                }
+            }
             
-            if (abs_remaining <= decel_dist) {
+            if (abs_remaining <= decel_distance) {
                 // Start decelerating
                 state->motion_state = MOTION_STATE_DECEL;
                 state->target_speed = 0;
+            } else if (abs_current_speed < max_speed) {
+                // Accelerate towards maximum speed
+                state->motion_state = MOTION_STATE_ACCEL;
+                state->target_speed = max_speed * state->direction;
             } else {
-                // Accelerate or maintain speed
-                if (state->current_speed < max_speed) {
-                    state->motion_state = MOTION_STATE_ACCEL;
-                    state->target_speed = max_speed;
-                } else {
-                    state->motion_state = MOTION_STATE_CONST;
-                    state->target_speed = max_speed;
-                }
+                // Maintain maximum speed
+                state->motion_state = MOTION_STATE_CONST;
+                state->target_speed = max_speed * state->direction;
             }
         }
     } else {
@@ -263,30 +268,40 @@ void encoder_calculate_motion(void) {
     // Update current speed based on motion state
     int64_t speed_diff = state->target_speed - state->current_speed;
     if (speed_diff != 0) {
-        int64_t accel = (state->motion_state == MOTION_STATE_DECEL) ? 
-                       config->deceleration : config->acceleration;
+        int64_t accel_rate = (state->motion_state == MOTION_STATE_DECEL) ? 
+                            config->deceleration : config->acceleration;
         
-        // Simple acceleration step (1 step per timer interrupt)
-        int64_t speed_step = accel / 1000; // Rough approximation
-        if (speed_step == 0) speed_step = 1;
+        // Simple step-based acceleration
+        int64_t speed_step = accel_rate / 100; // 1/100th of acceleration per step
+        if (speed_step < 1) speed_step = 1; // Minimum step
         
         if (speed_diff > 0) {
+            // Accelerating or speeding up
             state->current_speed += speed_step;
             if (state->current_speed > state->target_speed) {
                 state->current_speed = state->target_speed;
             }
         } else {
+            // Decelerating or slowing down
             state->current_speed -= speed_step;
             if (state->current_speed < state->target_speed) {
                 state->current_speed = state->target_speed;
             }
         }
+        
+        // Ensure we don't exceed speed limits
+        int64_t abs_current = (state->current_speed > 0) ? state->current_speed : -state->current_speed;
+        if (abs_current > config->speed_limit) {
+            state->current_speed = (state->current_speed > 0) ? config->speed_limit : -config->speed_limit;
+        }
     }
     
     // Calculate step interval based on current speed
-    if (state->current_speed > 0) {
-        state->step_interval_us = 1000000 / state->current_speed; // Convert to microseconds
-        if (state->step_interval_us < 100) state->step_interval_us = 100; // Minimum interval
+    if (state->current_speed != 0) {
+        int64_t abs_speed = (state->current_speed > 0) ? state->current_speed : -state->current_speed;
+        state->step_interval_us = 1000000 / abs_speed; // Convert to microseconds
+        if (state->step_interval_us < 100) state->step_interval_us = 100; // Minimum 100us interval
+        if (state->step_interval_us > 1000000) state->step_interval_us = 1000000; // Maximum 1s interval
     } else {
         state->step_interval_us = 1000000; // 1 second when stopped
     }
@@ -301,6 +316,12 @@ void encoder_calculate_motion(void) {
             cancel_alarm(g_timer_alarm);
         }
         g_timer_alarm = add_alarm_in_us(state->step_interval_us, encoder_timer_callback, NULL, false);
+    } else {
+        // Stop timer when not moving
+        if (g_timer_alarm > 0) {
+            cancel_alarm(g_timer_alarm);
+            g_timer_alarm = 0;
+        }
     }
 }
 
