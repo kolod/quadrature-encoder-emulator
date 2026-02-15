@@ -44,6 +44,7 @@ pico_sdk_init()
 add_executable(quadrature-encoder-emulator 
     src/main.c 
     src/embedded_cli.c
+    src/encoder_core.c
 )
 
 # Configure TinyUSB to disable audio device class (not needed for this project)

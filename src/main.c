@@ -10,6 +10,8 @@
 #include "hardware/watchdog.h"
 #include "embedded_cli.h"
 #include "board.h"
+#include "encoder_core.h"
+#include "encoder_core.h"
 
 // Global CLI instance
 EmbeddedCli *cli = NULL;
@@ -58,12 +60,39 @@ bool stringToInt64(const char *str, int64_t *out) {
 }
 
 void onStatusCommand(EmbeddedCli *cli, char *args, void *context) {
-    // Here you would implement the logic to get the current status of the encoder
-    embeddedCliPrintf(cli, "Current encoder status: [placeholder]\r\n");
+    encoder_mode_t mode = encoder_get_mode();
+    int64_t position = encoder_get_position();
+    int64_t current_speed = encoder_get_current_speed();
+    int64_t target_speed = encoder_get_target_speed();
+    int64_t speed_limit = encoder_get_speed_limit();
+    motion_state_t motion_state = encoder_get_motion_state();
+    int8_t direction = encoder_get_direction();
+    bool running = encoder_is_running();
+    
+    const char* mode_str = (mode == ENCODER_MODE_POSITION) ? "Position" : "Speed";
+    const char* motion_str;
+    switch(motion_state) {
+        case MOTION_STATE_IDLE: motion_str = "Idle"; break;
+        case MOTION_STATE_ACCEL: motion_str = "Accelerating"; break;
+        case MOTION_STATE_CONST: motion_str = "Constant Speed"; break;
+        case MOTION_STATE_DECEL: motion_str = "Decelerating"; break;
+        default: motion_str = "Unknown"; break;
+    }
+    
+    embeddedCliPrintf(cli, "=== Encoder Status ===\r\n");
+    embeddedCliPrintf(cli, "Mode: %s\r\n", mode_str);
+    embeddedCliPrintf(cli, "Running: %s\r\n", running ? "Yes" : "No");
+    embeddedCliPrintf(cli, "Position: %lld steps\r\n", position);
+    embeddedCliPrintf(cli, "Current Speed: %lld pps\r\n", current_speed);
+    embeddedCliPrintf(cli, "Target Speed: %lld pps\r\n", target_speed);
+    embeddedCliPrintf(cli, "Speed Limit: %lld pps\r\n", speed_limit);
+    embeddedCliPrintf(cli, "Motion State: %s\r\n", motion_str);
+    embeddedCliPrintf(cli, "Direction: %s\r\n", 
+                     (direction > 0) ? "Forward" : (direction < 0) ? "Reverse" : "Stopped");
 }
 
 void onResetCommand(EmbeddedCli *cli, char *args, void *context) {
-    // Here you would implement the logic to reset the encoder position
+    encoder_reset_position();
     embeddedCliPrintf(cli, "Encoder position reset to zero\r\n");
 }
 
@@ -76,8 +105,15 @@ void onMoveCommand(EmbeddedCli *cli, char *args, void *context) {
         return;
     }
 
-    // Here you would implement the logic to move the encoder by 'steps'
-    embeddedCliPrintf(cli, "Moving encoder by %lld steps\r\n", steps);
+    encoder_mode_t mode = encoder_get_mode();
+    if (mode == ENCODER_MODE_POSITION) {
+        encoder_move_relative(steps);
+        embeddedCliPrintf(cli, "Moving encoder by %lld steps\r\n", steps);
+    } else {
+        // In speed mode, treat 'steps' as target speed
+        encoder_set_target_speed(steps);
+        embeddedCliPrintf(cli, "Setting target speed to %lld pps\r\n", steps);
+    }
 }
 
 void onSetCommand(EmbeddedCli *cli, char *args, void *context) {
@@ -97,13 +133,13 @@ void onSetCommand(EmbeddedCli *cli, char *args, void *context) {
 
     if (strcmp(paramName, "mode") == 0) {
         if (strcmp(paramValue, "position") == 0) {
-            // placeholder for setting encoder to position mode
+            encoder_set_mode(ENCODER_MODE_POSITION);
             embeddedCliPrint(cli, "Encoder mode set to position mode\r\n");
             return;
         } 
         
         if (strcmp(paramValue, "speed") == 0) {
-            // placeholder for setting encoder to speed mode
+            encoder_set_mode(ENCODER_MODE_SPEED);
             embeddedCliPrint(cli, "Encoder mode set to speed mode\r\n");
             return;
         } 
@@ -119,7 +155,7 @@ void onSetCommand(EmbeddedCli *cli, char *args, void *context) {
             return;
         }
 
-        // placeholder for setting encoder speed limit
+        encoder_set_speed_limit(speedLimit);
         embeddedCliPrintf(cli, "Encoder speed limit set to %lld pulses per second\r\n", speedLimit);
         return;
     }
@@ -131,7 +167,7 @@ void onSetCommand(EmbeddedCli *cli, char *args, void *context) {
             return;
         }
 
-        // placeholder for setting encoder acceleration
+        encoder_set_acceleration(acceleration);
         embeddedCliPrintf(cli, "Encoder acceleration set to %lld pulses per second squared\r\n", acceleration);
         return;
     }
@@ -143,7 +179,7 @@ void onSetCommand(EmbeddedCli *cli, char *args, void *context) {
             return;
         }
 
-        // placeholder for setting encoder deceleration
+        encoder_set_deceleration(deceleration);
         embeddedCliPrintf(cli, "Encoder deceleration set to %lld pulses per second squared\r\n", deceleration);
         return;
     }
@@ -237,25 +273,17 @@ static inline void setup_cli() {
 int main() {
     stdio_init_all();
 
-    // Configure encoder output pins
-    gpio_init(ENCODER_NORMAL_PHASE_A_PIN);
-    gpio_set_dir(ENCODER_NORMAL_PHASE_A_PIN, GPIO_OUT);
-    gpio_init(ENCODER_NORMAL_PHASE_B_PIN);
-    gpio_set_dir(ENCODER_NORMAL_PHASE_B_PIN, GPIO_OUT);
-    gpio_init(ENCODER_NORMAL_INDEX_PIN);
-    gpio_set_dir(ENCODER_NORMAL_INDEX_PIN, GPIO_OUT);
-    gpio_init(ENCODER_INVERTED_PHASE_A_PIN);
-    gpio_set_dir(ENCODER_INVERTED_PHASE_A_PIN, GPIO_OUT);
-    gpio_init(ENCODER_INVERTED_PHASE_B_PIN);
-    gpio_set_dir(ENCODER_INVERTED_PHASE_B_PIN, GPIO_OUT);
-    gpio_init(ENCODER_INVERTED_INDEX_PIN);
-    gpio_set_dir(ENCODER_INVERTED_INDEX_PIN, GPIO_OUT);
+    // Initialize encoder system (handles GPIO setup)
+    encoder_init();
 
     // Wait for 2 seconds to allow the serial connection to establish
     sleep_ms(2000);
 
     // Set up the CLI
     setup_cli();
+    
+    // Start the encoder system
+    encoder_start();
 
     // Main loop
     while (true) {
