@@ -271,7 +271,7 @@ void encoder_calculate_motion(void) {
         int64_t accel_rate = (state->motion_state == MOTION_STATE_DECEL) ? 
                             config->deceleration : config->acceleration;
         
-        // Simple step-based acceleration
+        // Simple step-based acceleration with minimum speed handling
         int64_t speed_step = accel_rate / 100; // 1/100th of acceleration per step
         if (speed_step < 1) speed_step = 1; // Minimum step
         
@@ -281,11 +281,21 @@ void encoder_calculate_motion(void) {
             if (state->current_speed > state->target_speed) {
                 state->current_speed = state->target_speed;
             }
+            
+            // Ensure minimum speed during acceleration for consistent timing
+            if (state->current_speed > 0 && state->current_speed < 10) {
+                state->current_speed = 10;
+            }
         } else {
             // Decelerating or slowing down
             state->current_speed -= speed_step;
             if (state->current_speed < state->target_speed) {
                 state->current_speed = state->target_speed;
+            }
+            
+            // Handle minimum speed during deceleration
+            if (state->current_speed > 0 && state->current_speed < 10) {
+                state->current_speed = 0; // Stop completely when very slow
             }
         }
         
@@ -296,14 +306,18 @@ void encoder_calculate_motion(void) {
         }
     }
     
-    // Calculate step interval based on current speed
+    // Calculate step interval based on current speed with consistent timing
     if (state->current_speed != 0) {
         int64_t abs_speed = (state->current_speed > 0) ? state->current_speed : -state->current_speed;
+        
+        // Ensure minimum speed for consistent timing - avoid very long intervals
+        if (abs_speed < 10) abs_speed = 10; // Minimum 10 pps for reasonable timing
+        
         state->step_interval_us = 1000000 / abs_speed; // Convert to microseconds
         if (state->step_interval_us < 100) state->step_interval_us = 100; // Minimum 100us interval
-        if (state->step_interval_us > 1000000) state->step_interval_us = 1000000; // Maximum 1s interval
+        if (state->step_interval_us > 100000) state->step_interval_us = 100000; // Maximum 100ms interval (10 pps)
     } else {
-        state->step_interval_us = 1000000; // 1 second when stopped
+        state->step_interval_us = 100000; // 100ms when stopped (10 pps equivalent)
     }
     
     state->last_step_time_us = now;
@@ -410,6 +424,13 @@ void encoder_move_relative(int64_t steps) {
     g_encoder_system.state.target_position = g_encoder_system.state.position + steps;
     critical_section_exit(&g_encoder_system.lock);
     
+    // Ensure motion starts with reasonable timing
+    if (g_encoder_system.state.current_speed == 0) {
+        // Start with initial timing for first step
+        if (g_timer_alarm > 0) cancel_alarm(g_timer_alarm);
+        g_timer_alarm = add_alarm_in_us(10000, encoder_timer_callback, NULL, false); // 10ms initial
+    }
+    
     // Start motion calculation
     encoder_calculate_motion();
 }
@@ -418,6 +439,13 @@ void encoder_move_absolute(int64_t position) {
     critical_section_enter_blocking(&g_encoder_system.lock);
     g_encoder_system.state.target_position = position;
     critical_section_exit(&g_encoder_system.lock);
+    
+    // Ensure motion starts with reasonable timing
+    if (g_encoder_system.state.current_speed == 0) {
+        // Start with initial timing for first step
+        if (g_timer_alarm > 0) cancel_alarm(g_timer_alarm);
+        g_timer_alarm = add_alarm_in_us(10000, encoder_timer_callback, NULL, false); // 10ms initial
+    }
     
     // Start motion calculation  
     encoder_calculate_motion();
@@ -428,6 +456,13 @@ void encoder_set_target_speed(int64_t speed_pps) {
     critical_section_enter_blocking(&g_encoder_system.lock);
     g_encoder_system.state.target_speed = speed_pps;
     critical_section_exit(&g_encoder_system.lock);
+    
+    // Ensure motion starts with reasonable timing
+    if (g_encoder_system.state.current_speed == 0 && speed_pps != 0) {
+        // Start with initial timing for first step
+        if (g_timer_alarm > 0) cancel_alarm(g_timer_alarm);
+        g_timer_alarm = add_alarm_in_us(10000, encoder_timer_callback, NULL, false); // 10ms initial
+    }
     
     // Start motion calculation
     encoder_calculate_motion();

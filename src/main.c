@@ -117,8 +117,17 @@ void onMoveCommand(EmbeddedCli *cli, char *args, void *context) {
 }
 
 void onSetCommand(EmbeddedCli *cli, char *args, void *context) {
+
+    // If no arguments provided, print usage message
     if (args == NULL) {
         embeddedCliPrint(cli, "No parameters provided. Usage: set <parameter> <value>\r\n");
+        return;
+    }
+
+    // Check if encoder is currently moving - prevent parameter changes during motion
+    int64_t current_speed = encoder_get_current_speed();
+    if (current_speed != 0) {
+        embeddedCliPrint(cli, "Cannot change parameters while encoder is moving. Stop motion first.\r\n");
         return;
     }
 
