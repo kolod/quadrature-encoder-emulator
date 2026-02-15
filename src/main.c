@@ -79,132 +79,139 @@ void onStatusCommand(EmbeddedCli *cli, char *args, void *context) {
         default: motion_str = "Unknown"; break;
     }
     
-    embeddedCliPrintf(cli, "=== Encoder Status ===\r\n");
-    embeddedCliPrintf(cli, "Mode: %s\r\n", mode_str);
-    embeddedCliPrintf(cli, "Running: %s\r\n", running ? "Yes" : "No");
-    embeddedCliPrintf(cli, "Position: %lld steps\r\n", position);
-    embeddedCliPrintf(cli, "Current Speed: %lld pps\r\n", current_speed);
-    embeddedCliPrintf(cli, "Target Speed: %lld pps\r\n", target_speed);
-    embeddedCliPrintf(cli, "Speed Limit: %lld pps\r\n", speed_limit);
-    embeddedCliPrintf(cli, "Motion State: %s\r\n", motion_str);
-    embeddedCliPrintf(cli, "Direction: %s\r\n", 
-                     (direction > 0) ? "Forward" : (direction < 0) ? "Reverse" : "Stopped");
+    embeddedCliPrintf(cli, "=== Encoder Status ===");
+    embeddedCliPrintf(cli, "Mode: %s", mode_str);
+    embeddedCliPrintf(cli, "Running: %s", running ? "Yes" : "No");
+    embeddedCliPrintf(cli, "Position: %lld steps", position);
+    embeddedCliPrintf(cli, "Current Speed: %lld pps", current_speed);
+    embeddedCliPrintf(cli, "Target Speed: %lld pps", target_speed);
+    embeddedCliPrintf(cli, "Speed Limit: %lld pps", speed_limit);
+    embeddedCliPrintf(cli, "Motion State: %s", motion_str);
+    embeddedCliPrintf(cli, "Direction: %s", (direction > 0) ? "Forward" : (direction < 0) ? "Reverse" : "Stopped");
 }
 
 void onResetCommand(EmbeddedCli *cli, char *args, void *context) {
     encoder_reset_position();
-    embeddedCliPrintf(cli, "Encoder position reset to zero\r\n");
+    embeddedCliPrintf(cli, "Encoder position reset to zero\n");
 }
 
 void onMoveCommand(EmbeddedCli *cli, char *args, void *context) {
-    int64_t steps;
+    // When tokenizeArgs = true, args is actually an array of token pointers
+    char **tokens = (char **)args;
+    
+    // Check if we have at least 1 token (steps/speed value)
+    if (tokens == NULL || tokens[0] == NULL) {
+        embeddedCliPrint(cli, "No steps provided. Usage: move <steps>\n");
+        return;
+    }
 
-    // Validate and convert the argument to an integer
-    if (!stringToInt64(args, &steps)) {
-        embeddedCliPrintf(cli, "Invalid number of steps: %s\r\n", args);
+    int64_t steps;
+    // Validate and convert the first token to an integer
+    if (!stringToInt64(tokens[0], &steps)) {
+        embeddedCliPrintf(cli, "Invalid number of steps: %s\n", tokens[0]);
         return;
     }
 
     encoder_mode_t mode = encoder_get_mode();
     if (mode == ENCODER_MODE_POSITION) {
         encoder_move_relative(steps);
-        embeddedCliPrintf(cli, "Moving encoder by %lld steps\r\n", steps);
+        embeddedCliPrintf(cli, "Moving encoder by %lld steps\n", steps);
     } else {
         // In speed mode, treat 'steps' as target speed
         encoder_set_target_speed(steps);
-        embeddedCliPrintf(cli, "Setting target speed to %lld pps\r\n", steps);
+        embeddedCliPrintf(cli, "Setting target speed to %lld pps\n", steps);
     }
 }
 
 void onSetCommand(EmbeddedCli *cli, char *args, void *context) {
-
-    // If no arguments provided, print usage message
-    if (args == NULL) {
-        embeddedCliPrint(cli, "No parameters provided. Usage: set <parameter> <value>\r\n");
+    // When tokenizeArgs = true, args is actually an array of token pointers
+    char **tokens = (char **)args;
+    
+    // Check if we have at least 2 tokens (parameter and value)
+    if (tokens == NULL || tokens[0] == NULL || tokens[1] == NULL) {
+        embeddedCliPrint(cli, "Invalid parameters. Usage: set <parameter> <value>\n");
         return;
     }
 
     // Check if encoder is currently moving - prevent parameter changes during motion
     int64_t current_speed = encoder_get_current_speed();
     if (current_speed != 0) {
-        embeddedCliPrint(cli, "Cannot change parameters while encoder is moving. Stop motion first.\r\n");
+        embeddedCliPrint(cli, "Cannot change parameters while encoder is moving. Stop motion first.\n");
         return;
     }
 
-    // Get args[0] as parameter name and args[1] as value
-    char *paramName = strtok(args, " ");
-    char *paramValue = strtok(NULL, " ");
-
-    if (paramName == NULL || paramValue == NULL) {
-        embeddedCliPrint(cli, "Invalid parameters. Usage: set <parameter> <value>\r\n");
-        return;
-    }
+    char *paramName = tokens[0];
+    char *paramValue = tokens[1];
 
     if (strcmp(paramName, "mode") == 0) {
         if (strcmp(paramValue, "position") == 0) {
             encoder_set_mode(ENCODER_MODE_POSITION);
-            embeddedCliPrint(cli, "Encoder mode set to position mode\r\n");
+            embeddedCliPrint(cli, "Encoder mode set to position mode\n");
             return;
         } 
         
         if (strcmp(paramValue, "speed") == 0) {
             encoder_set_mode(ENCODER_MODE_SPEED);
-            embeddedCliPrint(cli, "Encoder mode set to speed mode\r\n");
+            embeddedCliPrint(cli, "Encoder mode set to speed mode\n");
             return;
         } 
         
         // If we reach here, it means the parameter value is invalid
-        embeddedCliPrintf(cli, "Unknown mode: %s. Valid modes are 'position' and 'speed'\r\n", paramValue);
+        embeddedCliPrintf(cli, "Unknown mode: %s. Valid modes are 'position' and 'speed'\n", paramValue);
+        return;
     }
 
     if (strcmp(paramName, "speed_limit") == 0) {
         int64_t speedLimit;
         if (!stringToInt64(paramValue, &speedLimit)) {
-            embeddedCliPrintf(cli, "Invalid speed limit: %s\r\n", paramValue);
+            embeddedCliPrintf(cli, "Invalid speed limit: %s\n", paramValue);
             return;
         }
 
         encoder_set_speed_limit(speedLimit);
-        embeddedCliPrintf(cli, "Encoder speed limit set to %lld pulses per second\r\n", speedLimit);
+        embeddedCliPrintf(cli, "Encoder speed limit set to %lld pulses per second\n", speedLimit);
         return;
     }
     
     if (strcmp(paramName, "acceleration") == 0) {
         int64_t acceleration;
         if (!stringToInt64(paramValue, &acceleration)) {
-            embeddedCliPrintf(cli, "Invalid acceleration: %s\r\n", paramValue);
+            embeddedCliPrintf(cli, "Invalid acceleration: %s\n", paramValue);
             return;
         }
 
         encoder_set_acceleration(acceleration);
-        embeddedCliPrintf(cli, "Encoder acceleration set to %lld pulses per second squared\r\n", acceleration);
+        embeddedCliPrintf(cli, "Encoder acceleration set to %lld pulses per second squared\n", acceleration);
         return;
     }
 
     if (strcmp(paramName, "deceleration") == 0) {
         int64_t deceleration;
         if (!stringToInt64(paramValue, &deceleration)) {
-            embeddedCliPrintf(cli, "Invalid deceleration: %s\r\n", paramValue);
+            embeddedCliPrintf(cli, "Invalid deceleration: %s\n", paramValue);
             return;
         }
 
         encoder_set_deceleration(deceleration);
-        embeddedCliPrintf(cli, "Encoder deceleration set to %lld pulses per second squared\r\n", deceleration);
+        embeddedCliPrintf(cli, "Encoder deceleration set to %lld pulses per second squared\n", deceleration);
         return;
     }
 
     // If we reach here, it means the parameter name is invalid
-    embeddedCliPrintf(cli, "Unknown parameter: %s\r\n", paramName);
+    embeddedCliPrintf(cli, "Unknown parameter: %s\n", paramName);
+    return;
 }
 
 void onRebootCommand(EmbeddedCli *cli, char *args, void *context) {
+    // When tokenizeArgs = true, args is actually an array of token pointers
+    char **tokens = (char **)args;
     bool isUF2 = false;
 
-    if (args != NULL && strcmp(args, "uf2") == 0) {
+    if (tokens != NULL && tokens[0] != NULL && strcmp(tokens[0], "uf2") == 0) {
         isUF2 = true;
-        embeddedCliPrintf(cli, "Rebooting into UF2 mode...\r\n");
+        embeddedCliPrintf(cli, "Rebooting into UF2 mode...\n");
     } else {
-        embeddedCliPrintf(cli, "Rebooting system...\r\n");
+        embeddedCliPrintf(cli, "Rebooting system...\n");
     }
 
     sleep_ms(1000); // Give time for the message to be sent before rebooting
@@ -275,7 +282,7 @@ static inline void setup_cli() {
         .binding = onRebootCommand
     });
 
-    embeddedCliPrint(cli, "CLI initialized. Type 'help' for a list of commands.\r\n");
+    embeddedCliPrint(cli, "CLI initialized. Type 'help' for a list of commands.\n");
 }
 
 // Entry point of the program

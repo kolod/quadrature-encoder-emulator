@@ -1,0 +1,58 @@
+commands:
+  - name: status
+    description: Display current status of the encoder (mode, position, speed, etc.)
+    handler: onStatusCommand
+    only_on_stopped: false
+
+  - name: set
+    description: Set a parameter (mode, speed_limit, acceleration, deceleration)
+    handler: onSetCommand
+    only_on_stopped: true
+    parameters:
+      - name: mode
+        type: char*
+        description: Operation mode (position or speed)
+        variables: 
+          - position
+          - speed
+      - name: speed_limit
+        type: int32_t
+        description: Maximum speed limit in steps per second
+      - name: acceleration
+        type: int32_t
+        description: Acceleration in steps per second squared
+      - name: deceleration
+        type: int32_t
+        description: Deceleration in steps per second squared
+
+  - name: reset
+    description: Reset the encoder position to zero    
+    handler: onResetCommand
+    only_on_stopped: true
+
+  - name: move
+    description: Move the encoder to a specific position (only in position mode)
+    handler: onMoveCommand
+    only_on_stopped: false
+    value: 
+      type: int64_t
+      description: Target position (in steps)
+
+  - name: speed
+    description: Set the target speed (only in speed mode)
+    handler: onSpeedCommand
+    only_on_stopped: false
+    value: 
+      type: int32_t
+      description: Target speed (in steps per second)
+
+  - name: reboot
+    description: Reboot the system. Use 'reboot uf2' to reboot into UF2 mode for firmware updates.
+    handler: onRebootCommand
+    only_on_stopped: false
+    value:
+      - type: char*
+        description: Reboot mode (normal or uf2, default: normal)
+        variables:
+          - normal
+          - uf2
